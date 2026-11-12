@@ -17,9 +17,10 @@ Based on the Ladder Queue data structure optimized for PDES simulations.
 # ACM Transactions on Modeling and Computer Simulation (TOMACS) 15.3 (2005).
 """
 from __future__ import annotations
-from typing import Generic, TypeVar, List, Optional, Dict
+from typing import Generic, TypeVar, List, Optional, Dict, Tuple
 from collections import defaultdict
 import threading
+import math
 
 # Binary search library
 import bisect
@@ -35,9 +36,9 @@ class LadderQueue(Generic[T]):
        
     Attributes:
         bucket_width: Time range covered by each bucket.
-        num_buckets: Number of buckets in the ladder (circular buffer).
+        num_buckets: Compatibility parameter retained for existing callers.
         _buckets: A dictionary mapping bucket index to list of events
-        _bucket_boundaries: A sorted list of bucket boundaries (timestamps) bucket min timestamps
+        _bucket_boundaries: Sorted absolute bucket indices currently in use.
         _min_bucket_idx: Current minimum bucket index for fast access
         _max_bucket_idx: Current maximum bucket index for fast access
         _entry_count: Entry counter
@@ -48,12 +49,18 @@ class LadderQueue(Generic[T]):
         
         Args:
             bucket_width: Time range covered by each bucket. Defaults to 1.0.
-            num_buckets: Number of buckets in the ladder (circular buffer). Defaults to 1024.
+            num_buckets: Compatibility parameter retained for existing callers. Defaults to 1024.
         """
+        if not math.isfinite(bucket_width) or bucket_width <= 0:
+            raise ValueError("bucket_width must be a positive finite number")
+        if num_buckets <= 0:
+            raise ValueError("num_buckets must be positive")
+
         self.bucket_width = bucket_width
+        # Keep the constructor option for compatibility while bucket indices remain absolute.
         self.num_buckets = num_buckets
         self._buckets: Dict[int, List[T]] = defaultdict(list)
-        self._bucket_boundaries: List[float] = []  
+        self._bucket_boundaries: List[int] = []
         self._min_bucket_idx: Optional[int] = None
         self._max_bucket_idx: Optional[int] = None
         self._entry_count = 0
@@ -69,7 +76,7 @@ class LadderQueue(Generic[T]):
         Returns:
             The bucket index for the given timestamp.
         """
-        return int(timestamp / self.bucket_width) % self.num_buckets
+        return int(timestamp / self.bucket_width)
     
     def _get_bucket_min_time(self, bucket_idx: int) -> float:
         """Get the minimum timestamp for a bucket index.
@@ -82,22 +89,24 @@ class LadderQueue(Generic[T]):
         """
         return bucket_idx * self.bucket_width
     
-    def push(self, item: T) -> None:
+    def push(self, item: T, sequence: Optional[int] = None) -> None:
         """Add an event to the appropriate bucket.
         
         Args:
             item: The event to add to the queue.
+            sequence: Optional dispatcher-wide ordering sequence for timestamp ties.
         """
         ts = item.timestamp
-        if ts != ts:  # NaN check
-            raise ValueError("timestamp cannot be NaN")
+        if not math.isfinite(ts):
+            raise ValueError("Event timestamp must be finite")
         
         with self._lock:
             bucket_idx = self._get_bucket_index(item.timestamp)
             bucket = self._buckets[bucket_idx]
             
             # Insert in timestamp order within bucket (with entry count tiebreaker)
-            entry = (item.timestamp, self._entry_count, item)
+            tie_breaker = self._entry_count if sequence is None else sequence
+            entry = (item.timestamp, tie_breaker, self._entry_count, item)
             bisect.insort(bucket, entry)
             
             # Update min and max bucket index
@@ -155,7 +164,7 @@ class LadderQueue(Generic[T]):
                     self._drop_bucket(idx)
                     continue
   
-                _, _, item = bucket.pop(0)
+                _, _, _, item = bucket.pop(0)
                 self._size -= 1
   
                 if not bucket:
@@ -176,6 +185,9 @@ class LadderQueue(Generic[T]):
         Returns:
             Get item.
         """
+        if not math.isfinite(timestamp):
+            raise ValueError("Timestamp threshold must be finite")
+
         with self._lock:
             removed = []
             if self._size == 0:
@@ -190,7 +202,7 @@ class LadderQueue(Generic[T]):
                 if bucket_idx > target_bucket:
                     # All events in this bucket are after timestamp
                     bucket = self._buckets[bucket_idx]
-                    for _, _, item in bucket:
+                    for _, _, _, item in bucket:
                         removed.append(item)
                     self._size -= len(bucket)
                     self._drop_bucket(bucket_idx)
@@ -200,7 +212,7 @@ class LadderQueue(Generic[T]):
                     new_bucket = []
                     for entry in bucket:
                         if entry[0] > timestamp:
-                            removed.append(entry[2])
+                            removed.append(entry[3])
                             self._size -= 1
                         else:
                             new_bucket.append(entry)
@@ -227,7 +239,17 @@ class LadderQueue(Generic[T]):
             
             bucket = self._buckets.get(self._min_bucket_idx)
             if bucket:
-                return bucket[0][2]
+                return bucket[0][3]
+            return None
+
+    def peek_sequence(self) -> Optional[Tuple[int, int]]:
+        """Return the stable event ordering key for the next event."""
+        with self._lock:
+            if self._size == 0 or self._min_bucket_idx is None:
+                return None
+            bucket = self._buckets.get(self._min_bucket_idx)
+            if bucket:
+                return bucket[0][1:3]
             return None
     
     def peek_timestamp(self) -> Optional[float]:
@@ -243,15 +265,6 @@ class LadderQueue(Generic[T]):
             if bucket:
                 return bucket[0][0]
             return None
-        
-            min_ts = None
-            for bucket in self._buckets.values():
-                if bucket:
-                    local_min = min(item[0] for item in bucket)
-                    if min_ts is None or local_min < min_ts:
-                        min_ts = local_min
-                        
-            return min_ts
 
 
 

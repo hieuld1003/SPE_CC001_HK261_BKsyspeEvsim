@@ -24,7 +24,7 @@ import typing as tp
 
 from .event import Event
 from .logical_process import BkSysLogicalProcess, BkSysLogicalProcessState
-from bkitevsim.queues import PriorityQueue
+from bkitevsim.queues import LadderQueue, PriorityQueue
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ class BkSysCoEventLoop:
         self._running = False
         
         # Event queue using PDES LadderQueue
-        self._event_queue = PriorityQueue[Event](bucket_width=bucket_width)
+        self._event_queue = LadderQueue[Event](bucket_width=bucket_width)
         self._sequence = 0
         
         # LP coroutines and their state
@@ -262,26 +262,8 @@ class BkSysCoEventLoop:
         Returns:
             True if time advanced, False otherwise.
         """
-        # Get next event time peek priority from event queue
-        next_event_time = self._event_queue.peek_priority()
-        
-        # Fallback: if peek_priority returns None
-        #           but queue has items, scan buckets directly
-        if next_event_time is None and (self._event_queue.size() > 0 
-           or hasattr(self._event_queue._queue, '_buckets')):
-            # Scan all buckets to find minimum timestamp
-            min_ts = None
-            for bucket in self._event_queue._queue._buckets.values():
-                if bucket:
-                    ts = bucket[0][0]
-                    if min_ts is None or ts < min_ts:
-                        min_ts = ts
-            if min_ts is not None and min_ts <= self.end_time:
-                next_event_time = min_ts
-
-        # Verify next_event_time existance and is within end_time
-        if next_event_time is None and hasattr(self._event_queue, '_heap') and self._event_queue._heap:
-            next_event_time = self._event_queue._heap[0][0]
+        # Get next event time from the LadderQueue
+        next_event_time = self._event_queue.peek_timestamp()
         
         next_waiter_time = None
         if not self._time_waiters.is_empty():
@@ -326,7 +308,7 @@ class BkSysCoEventLoop:
         # check existed events at current time (non-empty event queue)            
         count = 0
         while not self._event_queue.is_empty():
-            next_priority = self._event_queue.peek_priority()
+            next_priority = self._event_queue.peek_timestamp()
             if next_priority is None or next_priority > self._current_time:
                 break
             event = self._event_queue.pop()
@@ -446,12 +428,12 @@ class BkSysCoEventLoop:
                     alive_lps = [lp_id for lp_id, status in self._lp_status.items()
                              if status != BkSysCoLPStatus.TERMINATED]
                     if alive_lps:
-                        logger.info("All LPs terminated - simulation complete")
-                    else:
                         logger.warning(
                             "No events or timers left before end_time; "
                             f"stranded LPs: "
                             f"{ {lp_id: self._lp_waiting_for.get(lp_id) for lp_id in alive_lps} }")
+                    else:
+                        logger.info("All LPs terminated or end_time reached - simulation complete")
                     break
 
                 # After processing time advancement, elapse new events to progress time

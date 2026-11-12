@@ -14,7 +14,7 @@ A single-threaded event dispatcher that processes events in strict timestamp ord
 using a centralized priority queue. Ideal for debugging and small simulations.
 """
 from __future__ import annotations
-from typing import Dict, List, Optional, Type
+from typing import Dict, List, Optional, Tuple, Type
 import time
 import logging
 
@@ -34,7 +34,7 @@ class SequentialEventDispatcher:
     
     Attributes:
         lps: Dictionary mapping LP ID to LogicalProcess instance.
-        event_queue: Central priority queue for all events (LadderQueue).
+        event_queue: Central event queue for all events (LadderQueue).
         current_time: Global simulation time.
         end_time: Simulation end time.
         stats: Performance statistics dictionary.
@@ -49,7 +49,7 @@ class SequentialEventDispatcher:
         
         Args:
             end_time: Simulation end time. Defaults to infinity.
-            bucket_width: Bucket width for LadderQueue. Defaults to 1.0.
+            bucket_width: Time range covered by each LadderQueue bucket. Defaults to 1.0.
         """
         self.lps: Dict[int, LogicalProcess] = {}
         self.end_time = end_time
@@ -62,7 +62,7 @@ class SequentialEventDispatcher:
             "wall_time": 0.0
         }
         
-        # Initialize event queue - always use LadderQueue for parallel capability
+        # Initialize the event queue with stable timestamp ordering
         self.event_queue = LadderQueue[Event](bucket_width=bucket_width)
         
         # LP to queue mapping (for multi-queue variants)
@@ -187,7 +187,7 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
     parallel dispatchers but runs sequentially.
     
     Attributes:
-        _lp_queues: Dictionary mapping LP IDs to their local LadderQueue instances.
+        _lp_queues: Dictionary mapping LP IDs to their local priority queues.
         _lp_next_event: Dictionary mapping LP IDs to their next pending event.
     """
     
@@ -196,11 +196,13 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         
         Args:
             end_time: Simulation end time. Defaults to infinity.
-            bucket_width: Bucket width for LadderQueue. Defaults to 1.0.
+            bucket_width: Time range covered by each LadderQueue bucket. Defaults to 1.0.
         """
         super().__init__(end_time, bucket_width)
         self._lp_queues: Dict[int, LadderQueue] = {}
         self._lp_next_event: Dict[int, Optional[Event]] = {}
+        self._lp_next_sequence: Dict[int, Optional[Tuple[int, int]]] = {}
+        self._event_sequence = 0
     
     def register_lp(self, lp: LogicalProcess) -> None:
         """Register a Logical Process with the dispatcher.
@@ -211,6 +213,7 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         super().register_lp(lp)
         self._lp_queues[lp.lp_id] = LadderQueue[Event](bucket_width=self.bucket_width)
         self._lp_next_event[lp.lp_id] = None
+        self._lp_next_sequence[lp.lp_id] = None
     
     def schedule_event(self, event: Event) -> None:
         """Schedule event in the receiver's local queue.
@@ -218,12 +221,14 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         Args:
             event: The event to schedule.
         """
+        sequence = self._event_sequence
+        self._event_sequence += 1
         queue = self._lp_queues.get(event.receiver_id)
         if queue is None:
             logger.warning(f"No queue for LP {event.receiver_id}, using central queue")
-            self.event_queue.push(event)
+            self.event_queue.push(event, sequence=sequence)
         else:
-            queue.push(event)
+            queue.push(event, sequence=sequence)
             # Update next event for this LP
             self._update_next_event(event.receiver_id)
     
@@ -236,8 +241,10 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         queue = self._lp_queues.get(lp_id)
         if queue and not queue.is_empty():
             self._lp_next_event[lp_id] = queue.peek()
+            self._lp_next_sequence[lp_id] = queue.peek_sequence()
         else:
             self._lp_next_event[lp_id] = None
+            self._lp_next_sequence[lp_id] = None
     
     def _find_min_event(self) -> Optional[Event]:
         """Find the LP with the minimum next event timestamp.
@@ -246,13 +253,14 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
             The event with the minimum timestamp, or None if no events pending.
         """
         min_event = None
-        min_lp_id = None
+        min_key = None
         
         for lp_id, event in self._lp_next_event.items():
             if event is not None:
-                if min_event is None or event.timestamp < min_event.timestamp:
+                event_key = (event.timestamp, self._lp_next_sequence[lp_id])
+                if min_key is None or event_key < min_key:
                     min_event = event
-                    min_lp_id = lp_id
+                    min_key = event_key
         
         return min_event
     

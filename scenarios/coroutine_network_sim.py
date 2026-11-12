@@ -261,7 +261,7 @@ def create_bksys_network_sim(
     Returns:
         Tuple of (event_loop, socket_lp, app_lp)
     """
-    # Use LadderQueue with small bucket_width for exact priority ordering
+    # Keep bucket_width for compatibility; the priority queue uses stable heap ordering
     event_loop = BkSysCoEventLoop(end_time=end_time, bucket_width=0.001)
     
     socket_lp = BkSysCoSocketLP(
