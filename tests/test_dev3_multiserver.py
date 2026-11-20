@@ -1,3 +1,4 @@
+"""Multi-server queue lifecycle, FCFS, capacity, and boundary regressions."""
 import unittest
 from unittest.mock import patch
 
