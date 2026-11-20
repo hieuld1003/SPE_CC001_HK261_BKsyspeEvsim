@@ -16,6 +16,9 @@ make samples
 # Run unit tests
 make test
 
+# Run the unified 26-scenario queueing experiment matrix (warm-up + drain + CSV)
+make queueing-experiment
+
 # Run coroutine network simulation
 make scenario-coroutine
 
@@ -45,6 +48,10 @@ python -m scenarios.singleserver.cli --model mm1k --lambda-rate 1.2 --mu 1.0 --k
 python -m scenarios.multiserver_sim mmc --arrival-rate 1.2 --service-rate 1.0 --servers 2 --horizon 1000 --seed 42
 python -m scenarios.multiserver_sim mmck --arrival-rate 2.4 --service-rate 1.0 --servers 2 --capacity 4 --horizon 1000 --seed 42
 
+# Unified 26-scenario Phase 2 experiment runner (warm-up=1000, observation=10000, drain, CSV output)
+python -m scenarios.queueing_experiment --scenario S02 --scenario S15 --replications 2 --warmup 100 --observation 1000 --seed 261000 --output results/pilot.csv
+python -m scenarios.queueing_experiment --replications 10 --warmup 1000 --observation 10000 --seed 261000 --output results/phase2_runs.csv
+
 # Async request/ACK scheduler demo (simulation-time deadlines)
 python -m scenarios.async_task_demo --trace
 
@@ -56,10 +63,10 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - `bkitevsim/core/` — Core DES primitives (`Event`, `BkSysLogicalProcess`, `BkSysCoEventLoop`, `BkSysCoLogicalProcess`, `Simulation`)
 - `bkitevsim/queues/` — Timestamp-ordered `LadderQueue` and `PriorityQueue`
 - `bkitevsim/dispatchers/` — `SequentialEventDispatcher` and `DistributedEventDispatcher`
-- `bkitevsim/models/` — Shared `QueueingLogicalProcess`, single-server (`MM1`, `MM1K`, `MMInfinity`), multi-server (`MMcQueue`, `MMcKQueue`, `MMnnQueue`), and arrival/service helpers (`PoissonArrivalLP`, `ExponentialServiceSampler`)
-- `bkitevsim/metrics/` — `MetricsCollector` (time-weighted occupancy/utilization and cohort delay tracking over `[observation_start, observation_end)`)
+- `bkitevsim/models/` — Shared `QueueingLogicalProcess`, single-server (`MM1Queue`, `MM1KQueue`, `MMInfQueue`), multi-server (`MMcQueue`, `MMcKQueue`, `MMnnQueue`) with unified `maxServer`/`K` parameters, and arrival/service helpers (`PoissonArrivalLP`, `ExponentialServiceSampler`)
+- `bkitevsim/metrics/` — `MetricsCollector`, 26-scenario matrix (`SCENARIOS`), closed-form `theoretical_metrics`, 95% Student-t `confidence_intervals`, and `summarize_replications`
 - `bkitevsim/coordination/` — `AsyncTaskScheduler` (request-ID `Future` / `TaskGroup` / `as_completed` coordination)
-- `scenarios/` — Simulation scenarios and CLIs (`singleserver/`, `multiserver_sim.py`, `async_task_demo.py`, `coroutine_network_sim.py`)
+- `scenarios/` — Simulation scenarios and CLIs (`queueing_experiment.py`, `singleserver/`, `multiserver_sim.py`, `async_task_demo.py`, `coroutine_network_sim.py`)
 - `apps/` — Framework sample applications
 - `tests/` — Unit and simulation invariant tests
 

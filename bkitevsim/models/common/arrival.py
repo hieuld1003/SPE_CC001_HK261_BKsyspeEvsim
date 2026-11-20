@@ -21,6 +21,8 @@ class PoissonArrivalLP(BkSysLogicalProcess):
         lambda_rate: float,
         end_time: float,
         seed: int,
+        *,
+        inclusive_end: bool = True,
     ) -> None:
         super().__init__(lp_id)
         for name, value in (("lambda_rate", lambda_rate), ("end_time", end_time)):
@@ -32,10 +34,13 @@ class PoissonArrivalLP(BkSysLogicalProcess):
                 raise ValueError(f"{name} must be positive and finite") from None
             if not math.isfinite(finite_value) or finite_value <= 0:
                 raise ValueError(f"{name} must be positive and finite")
+        if not isinstance(inclusive_end, bool):
+            raise ValueError("inclusive_end must be a bool")
 
         self.receiver_id = receiver_id
         self.lambda_rate = float(lambda_rate)
         self.end_time = float(end_time)
+        self.inclusive_end = inclusive_end
         self.rng = random.Random(seed)
         self._last_arrival_time = 0.0
         self._job_count = 0
@@ -43,6 +48,9 @@ class PoissonArrivalLP(BkSysLogicalProcess):
     def initialize(self) -> None:
         """Schedule the first generation event after time zero."""
         self._schedule_next(0.0)
+
+    def _within_horizon(self, timestamp: float) -> bool:
+        return timestamp <= self.end_time if self.inclusive_end else timestamp < self.end_time
 
     def handle_event(self, event: Event) -> None:
         """Emit one arrival and schedule the next generation event."""
@@ -52,7 +60,7 @@ class PoissonArrivalLP(BkSysLogicalProcess):
         if (
             not math.isfinite(timestamp)
             or timestamp <= self._last_arrival_time
-            or timestamp > self.end_time
+            or not self._within_horizon(timestamp)
         ):
             raise ValueError("GENERATE timestamp must increase and stay within end_time")
 
@@ -74,7 +82,7 @@ class PoissonArrivalLP(BkSysLogicalProcess):
         next_time = timestamp + interval
         if not math.isfinite(interval) or not math.isfinite(next_time) or next_time <= timestamp:
             raise ValueError("Interarrival time must produce a finite, increasing timestamp")
-        if next_time <= self.end_time:
+        if self._within_horizon(next_time):
             self.send_event(
                 Event(
                     timestamp=next_time,

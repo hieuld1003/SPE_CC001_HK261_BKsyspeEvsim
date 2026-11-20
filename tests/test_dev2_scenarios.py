@@ -9,15 +9,17 @@ from unittest.mock import patch
 from bkitevsim.core.event import Event
 from bkitevsim.core.logical_process import BkSysLogicalProcess
 from bkitevsim.models import (
-    MM1 as ExportedMM1, MM1K as ExportedMM1K,
-    MMInfinity as ExportedMMInfinity,
+    MM1Queue as ExportedMM1Queue, MM1KQueue as ExportedMM1KQueue,
+    MMInfQueue as ExportedMMInfQueue,
     PoissonArrivalLP as ExportedPoissonArrivalLP,
     ExponentialServiceSampler as ExportedExponentialServiceSampler,
 )
-from bkitevsim.models.single_queue import MM1 as ModelMM1, MM1K as ModelMM1K, MMInfinity as ModelMMInfinity
+from bkitevsim.models.single_queue import (
+    MM1Queue as ModelMM1Queue, MM1KQueue as ModelMM1KQueue, MMInfQueue as ModelMMInfQueue,
+)
 from bkitevsim.models.common import ExponentialServiceSampler, PoissonArrivalLP
 from scenarios.singleserver import (
-    MM1, MM1K, MMInfinity, MM1KRunResult, MM1RunResult, MMInfinityRunResult,
+    MM1Queue, MM1KQueue, MMInfQueue, MM1KRunResult, MM1RunResult, MMInfinityRunResult,
     QueueObserver, TraceRecord, run_mm1, run_mm1k, run_mm_infinity,
 )
 from scenarios.singleserver.cli import main
@@ -269,14 +271,14 @@ class Dev2ScenarioTests(unittest.TestCase):
                           ("SERVICE_START", "B")])
 
     def test_essential_parameters_and_public_imports(self):
-        self.assertEqual({cls.__name__ for cls in (MM1, MM1K, MMInfinity)},
-                         {"MM1", "MM1K", "MMInfinity"})
-        self.assertIs(MM1, ModelMM1)
-        self.assertIs(MM1K, ModelMM1K)
-        self.assertIs(MMInfinity, ModelMMInfinity)
-        self.assertIs(ExportedMM1, ModelMM1)
-        self.assertIs(ExportedMM1K, ModelMM1K)
-        self.assertIs(ExportedMMInfinity, ModelMMInfinity)
+        self.assertEqual({cls.__name__ for cls in (MM1Queue, MM1KQueue, MMInfQueue)},
+                         {"MM1Queue", "MM1KQueue", "MMInfQueue"})
+        self.assertIs(MM1Queue, ModelMM1Queue)
+        self.assertIs(MM1KQueue, ModelMM1KQueue)
+        self.assertIs(MMInfQueue, ModelMMInfQueue)
+        self.assertIs(ExportedMM1Queue, ModelMM1Queue)
+        self.assertIs(ExportedMM1KQueue, ModelMM1KQueue)
+        self.assertIs(ExportedMMInfQueue, ModelMMInfQueue)
         self.assertIs(ExportedPoissonArrivalLP, PoissonArrivalLP)
         self.assertIs(ExportedExponentialServiceSampler, ExponentialServiceSampler)
         self.assertTrue(hasattr(QueueObserver, "on_state_change"))
