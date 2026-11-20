@@ -56,3 +56,13 @@ def format_trace(record: TraceRecord) -> str:
     if record.admitted is not None:
         line += f" admitted={record.admitted}"
     return line
+
+
+@dataclass(frozen=True)
+class QueueObservationResult:
+    """Full-cohort measurements plus whole-run diagnostics after drain."""
+
+    run: QueueRunResult
+    metrics: dict
+    arrival_seed: int
+    service_seed: int

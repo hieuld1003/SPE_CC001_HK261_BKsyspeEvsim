@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from bkitevsim.models.single_queue import MM1, MM1K, MMInfinity
     from .observer import QueueObserver
-    from .results import MM1KRunResult, MM1RunResult, MMInfinityRunResult, TraceRecord
-    from .runner import run_mm1, run_mm1k, run_mm_infinity
+    from .results import MM1KRunResult, MM1RunResult, MMInfinityRunResult, TraceRecord, QueueObservationResult
+    from .runner import run_mm1, run_mm1k, run_mm_infinity, run_observation
 
 __all__ = [
     "MM1", "MM1K", "MMInfinity", "run_mm1", "run_mm1k", "run_mm_infinity",
+    "run_observation", "QueueObservationResult",
     "MM1RunResult", "MM1KRunResult", "MMInfinityRunResult", "TraceRecord", "QueueObserver",
 ]
 
@@ -37,6 +38,12 @@ def __getattr__(name: str):
             "MMInfinityRunResult": MMInfinityRunResult,
             "TraceRecord": TraceRecord,
         }[name]
+    if name == "run_observation":
+        from .runner import run_observation
+        return run_observation
+    if name == "QueueObservationResult":
+        from .results import QueueObservationResult
+        return QueueObservationResult
     if name == "QueueObserver":
         from .observer import QueueObserver
 

@@ -1,10 +1,12 @@
 """Command-line presentation for the single-server simulation runners."""
 
 import argparse
+import json
+from dataclasses import asdict
 from typing import Sequence
 
 from scenarios.singleserver.results import MM1KRunResult, QueueRunResult, format_trace
-from scenarios.singleserver.runner import run_mm1, run_mm1k, run_mm_infinity
+from scenarios.singleserver.runner import run_mm1, run_mm1k, run_mm_infinity, run_observation
 
 
 def format_result(result: QueueRunResult, model: str, include_trace: bool) -> str:
@@ -46,12 +48,24 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--end-time", type=float, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--warm-up", type=float, default=None,
+                        help="measure [warm-up,end-time) and drain the arrival cohort")
     args = parser.parse_args(argv)
     selected = args.model
     if selected == "mm1k" and args.k is None:
         parser.error("--k is required for model mm1k")
     if selected != "mm1k" and args.k is not None:
         parser.error("--k is only valid for model mm1k")
+    if args.warm_up is not None:
+        try:
+            measured = run_observation(
+                selected, args.lambda_rate, args.mu, args.end_time, args.seed,
+                observation_start=args.warm_up, k=args.k, trace=args.trace,
+            )
+        except ValueError as error:
+            parser.error(str(error))
+        print(json.dumps(asdict(measured), allow_nan=False))
+        return
     if selected == "mm1k":
         result = run_mm1k(args.lambda_rate, args.mu, args.k, args.end_time, args.seed,
                           args.trace)
