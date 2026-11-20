@@ -20,6 +20,7 @@ help:
 	@cho "Usage: make <target>"
 	@echo ""
 	@echo "  samples            - Run all sample apps"
+	@echo "  test               - Run the complete unittest suite"
 	@echo "  scenario-coroutine - Run coroutine network simulation scenario"
 	@echo "  app-distributed    - Run distributed sequential dispatcher app"
 	@echo "  app-synchronous    - Run simple synchronous app (no asyncio)"
@@ -29,6 +30,9 @@ help:
 
 # Run samples
 samples: scenario-coroutine app-distributed app-synchronous
+
+test test-verbose:
+	$(PYTHON) -m unittest discover -s tests -p "test_*.py" -v
 
 # Run coroutine event loop example (network simulation)
 scenario-coroutine:
