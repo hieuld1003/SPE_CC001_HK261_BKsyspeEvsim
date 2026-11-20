@@ -1,7 +1,7 @@
 import unittest
 
 from bkitevsim.models import MMcKQueue
-from run_dev3_multiserver import run_simulation
+from scenarios.multiserver_sim import run_simulation
 
 
 class MMcKTests(unittest.TestCase):

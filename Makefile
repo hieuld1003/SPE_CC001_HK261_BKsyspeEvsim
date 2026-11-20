@@ -11,13 +11,13 @@
 PYTHON ?= python3
 PIP ?= $(PYTHON) -m pip
 
-.PHONY: install test test-verbose scenario-coroutine app-distributed app-synchronous run-apps clean help
+.PHONY: install samples test test-verbose scenario-coroutine app-distributed app-synchronous run-apps clean help
 
 # Default target
 help:
 	@echo "BkSys - BkiTevSim Simulation Framework"
 	@echo ""
-	@cho "Usage: make <target>"
+	@echo "Usage: make <target>"
 	@echo ""
 	@echo "  samples            - Run all sample apps"
 	@echo "  test               - Run the complete unittest suite"
@@ -53,7 +53,7 @@ app-synchronous:
 run-apps:
 	@if [ -z "$(EXAMPLE)" ]; then \
 		echo "Usage: make run-apps EXAMPLE=<module_name>"; \
-		echo "Available apps: scenarios.coroutine_network_sim, apps.distributed_sequential_app, apps.synchronous_sequential_app"; \
+		echo "Available apps: scenarios.coroutine_network_sim, scenarios.singleserver.cli, scenarios.multiserver_sim, scenarios.async_task_demo, apps.distributed_sequential_app, apps.synchronous_sequential_app"; \
 		exit 1; \
 	fi
 	@echo "Running example: $(EXAMPLE)..."

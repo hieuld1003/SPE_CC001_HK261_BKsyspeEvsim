@@ -1,6 +1,6 @@
 import unittest
 
-from run_dev3_multiserver import run_simulation
+from scenarios.multiserver_sim import run_simulation
 
 
 class MMcTests(unittest.TestCase):

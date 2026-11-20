@@ -6,7 +6,7 @@ import unittest
 from bkitevsim.core import BkSysCoEventLoop, Event
 from bkitevsim.dispatchers import SequentialEventDispatcher
 from bkitevsim.models import MMcQueue
-from run_dev3_multiserver import main, run_simulation
+from scenarios.multiserver_sim import main, run_simulation
 
 
 class StandaloneRunnerTests(unittest.TestCase):
