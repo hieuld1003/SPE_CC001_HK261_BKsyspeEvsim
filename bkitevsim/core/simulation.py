@@ -105,13 +105,14 @@ class Simulation:
                 self._model_factories[name + "_factory"] = factory
                 logger.debug(f"Registered model '{name}' in simulation")
     
-    def create_lp(self, lp_id: int, model_name: str, **params) -> LogicalProcess:
+    def create_lp(self, lp_id: int, model_name: str, *, model_params: dict = None, **params) -> LogicalProcess:
         """Create an LP from a registered model.
         
         Args:
             lp_id: Unique identifier for the LP.
             model_name: Name of the registered model.
-            **params: Additional parameters passed to the model constructor.
+            model_params: Explicit constructor parameters, including reserved CLI names.
+            **params: Legacy parameters with CLI-only names filtered out.
             
         Returns:
             The created LogicalProcess instance.
@@ -119,6 +120,8 @@ class Simulation:
         Raises:
             ValueError: If model_name is not registered.
         """
+        if lp_id in self.lps:
+            raise ValueError(f"LP {lp_id} already exists")
         if model_name not in self._model_factories:
             raise ValueError(f"Model '{model_name}' not registered. Available: {list(self._model_factories.keys())}")
         
@@ -133,6 +136,9 @@ class Simulation:
         if "num_lps" in params:
             filtered_params["num_lps"] = params["num_lps"]
         
+        # Explicit model parameters can include names also used by CLI options.
+        filtered_params.update(model_params or {})
+
         if factory:
             lp = factory(lp_id=lp_id, **filtered_params)
         else:
@@ -153,7 +159,8 @@ class Simulation:
             List of created LogicalProcess instances.
         """
         lps = []
-        for i in range(count):
+        first_id = max(self.lps, default=-1) + 1
+        for i in range(first_id, first_id + count):
             lp = self.create_lp(i, model_name, **params)
             lps.append(lp)
         return lps

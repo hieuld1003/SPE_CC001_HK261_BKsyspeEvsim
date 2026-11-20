@@ -16,6 +16,7 @@ using a centralized priority queue. Ideal for debugging and small simulations.
 from __future__ import annotations
 from typing import Dict, List, Optional, Tuple, Type
 import time
+import math
 import logging
 
 from bkitevsim.core.event import Event
@@ -90,9 +91,14 @@ class SequentialEventDispatcher:
         Args:
             event: The event to schedule.
         """
+        self._validate_event_time(event)
         self.event_queue.push(event)
         logger.debug(f"Scheduled: {event}")
     
+    def _validate_event_time(self, event: Event) -> None:
+        if not math.isfinite(event.timestamp) or event.timestamp < self.current_time:
+            raise ValueError("event timestamp must be finite and not precede current time")
+
     def schedule_initial_events(self) -> None:
         """Allow all LPs to schedule their initial events by calling their initialize() method."""
         for lp in self.lps.values():
@@ -113,7 +119,7 @@ class SequentialEventDispatcher:
         
         # Main simulation loop
         while not self.event_queue.is_empty():
-            event = self.event_queue.pop()
+            event = self.event_queue.peek()
             if event is None:
                 break
             
@@ -122,6 +128,8 @@ class SequentialEventDispatcher:
                 logger.debug(f"Event at t={event.timestamp:.4f} exceeds end_time={self.end_time}")
                 break
             
+            self.event_queue.pop()
+
             # Advance global time
             self.current_time = event.timestamp
             
@@ -221,6 +229,7 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         Args:
             event: The event to schedule.
         """
+        self._validate_event_time(event)
         sequence = self._event_sequence
         self._event_sequence += 1
         queue = self._lp_queues.get(event.receiver_id)
