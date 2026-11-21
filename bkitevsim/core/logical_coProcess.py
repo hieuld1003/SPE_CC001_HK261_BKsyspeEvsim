@@ -105,7 +105,7 @@ class BkSysCoEventLoop:
         
         # Time waiters: priority queue of (target_time, lp_id, future)
         self._time_waiters = PriorityQueue[tuple](bucket_width=bucket_width)
-        self._active_time_waiters: tp.Dict[int, int] = defaultdict(int)
+        self._time_waiter_futures: tp.Dict[int, tp.List[BkSysFuture]] = defaultdict(list)
         self._activity_seq: int = 0
         
         # Statistics
@@ -284,7 +284,7 @@ class BkSysCoEventLoop:
         was_terminated = self._lp_status.get(lp_id) == BkSysCoLPStatus.TERMINATED
         future = self.create_future()
         self._time_waiters.push((target_time, lp_id, future), priority=target_time)
-        self._active_time_waiters[lp_id] += 1
+        self._time_waiter_futures[lp_id].append(future)
         if not was_terminated:
             self._lp_status[lp_id] = BkSysCoLPStatus.WAITING_TIME
             self._lp_waiting_for[lp_id] = target_time
@@ -294,7 +294,10 @@ class BkSysCoEventLoop:
             await future
             return self._current_time
         finally:
-            self._active_time_waiters[lp_id] = max(0, self._active_time_waiters[lp_id] - 1)
+            self._time_waiter_futures[lp_id] = [
+                waiter for waiter in self._time_waiter_futures[lp_id]
+                if waiter is not future
+            ]
             if not was_terminated and self._lp_status.get(lp_id) != BkSysCoLPStatus.TERMINATED:
                 self._lp_status[lp_id] = BkSysCoLPStatus.READY
             self._activity_seq += 1
@@ -442,6 +445,29 @@ class BkSysCoEventLoop:
             for owner, waiter in waiters
         )
 
+    def _has_active_time_waiter(self, lp_id: int) -> bool:
+        return any(
+            not waiter.done()
+            for waiter in self._time_waiter_futures.get(lp_id, ())
+        )
+
+    def _reconcile_active_waits(self, lp_ids: tp.Sequence[int]) -> None:
+        """Restore WAITING_* status for LPs with an unresolved DES wait."""
+        for lp_id in lp_ids:
+            if self._lp_status.get(lp_id) != BkSysCoLPStatus.READY:
+                continue
+            if self._has_active_event_waiter(lp_id):
+                waiting_types = [
+                    event_type for event_type, waiters in self._event_waiters.items()
+                    if any(owner == lp_id and not waiter.done() for owner, waiter in waiters)
+                ]
+                self._lp_status[lp_id] = BkSysCoLPStatus.WAITING_EVENT
+                self._lp_waiting_for[lp_id] = (
+                    waiting_types[0] if len(waiting_types) == 1 else waiting_types
+                )
+            elif self._has_active_time_waiter(lp_id):
+                self._lp_status[lp_id] = BkSysCoLPStatus.WAITING_TIME
+
     async def _run_async(self, max_iterations: int = None) -> tp.Dict:
         """Async implementation of the event loop.
         
@@ -494,13 +520,13 @@ class BkSysCoEventLoop:
                         await asyncio.sleep(0)
                     if self._activity_seq != seq_before:
                         continue
-                    for lp_id in ready_lps:
-                        if self._lp_status.get(lp_id) != BkSysCoLPStatus.READY:
-                            continue
-                        if self._has_active_event_waiter(lp_id):
-                            self._lp_status[lp_id] = BkSysCoLPStatus.WAITING_EVENT
-                        elif self._active_time_waiters.get(lp_id, 0) > 0:
-                            self._lp_status[lp_id] = BkSysCoLPStatus.WAITING_TIME
+                    self._check_lp_tasks()
+                    self._reconcile_active_waits(ready_lps)
+                    if any(
+                        status == BkSysCoLPStatus.READY
+                        for status in self._lp_status.values()
+                    ):
+                        continue
                 
                 # No events and no ready coroutines, process time advancement
                 time_advanced = self._advance_time_to_next_event()

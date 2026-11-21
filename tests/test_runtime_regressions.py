@@ -187,6 +187,45 @@ class RuntimeRegressionTests(unittest.TestCase):
         loop.run()
         self.assertIs(lp.bound_during_run, loop)
 
+    def test_runnable_lp_yielding_beyond_fixed_turns_completes_event(self):
+        class YieldingReceiver(BkSysCoLogicalProcess):
+            async def coroutine_run(self):
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                self.send_event(Event(0, self.lp_id, self.lp_id, "A"))
+                self.received = await self.wait_for("A")
+
+        loop = BkSysCoEventLoop(end_time=2)
+        lp = YieldingReceiver(1)
+        loop.register_lp(lp)
+        stats = loop.run(max_iterations=20)
+        self.assertEqual(stats["events_processed"], 1)
+        self.assertEqual(lp.received.event_type, "A")
+
+    def test_nested_task_group_chain_keeps_lp_runnable_until_des_wait(self):
+        class NestedGroupReceiver(BkSysCoLogicalProcess):
+            async def coroutine_run(self):
+                async def leaf():
+                    for _ in range(6):
+                        await asyncio.sleep(0)
+                    self.send_event(Event(0.5, self.lp_id, self.lp_id, "DONE", payload="nested"))
+
+                async def middle():
+                    async with asyncio.TaskGroup() as inner:
+                        inner.create_task(leaf())
+
+                async with asyncio.TaskGroup() as outer:
+                    outer.create_task(middle())
+                self.received = await self.wait_for("DONE")
+
+        loop = BkSysCoEventLoop(end_time=2)
+        lp = NestedGroupReceiver(1)
+        loop.register_lp(lp)
+        stats = loop.run(max_iterations=20)
+        self.assertEqual(stats["events_processed"], 1)
+        self.assertEqual(lp.received.event_type, "DONE")
+        self.assertEqual(lp.received.payload, "nested")
+
 
 if __name__ == "__main__":
     unittest.main()
