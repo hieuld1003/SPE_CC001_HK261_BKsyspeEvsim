@@ -5,6 +5,7 @@ import contextlib
 import csv
 import inspect
 from io import StringIO
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,8 +16,11 @@ from bkitevsim.core.logical_process import BkSysLogicalProcess
 from bkitevsim.dispatchers.sequential_eventdispatcher import SequentialEventDispatcher
 from bkitevsim.metrics import (
     MetricsCollector,
+    QueueScenario,
     SCENARIOS,
     SCENARIOS_BY_ID,
+    confidence_intervals,
+    student_t_critical_95,
     summarize_replications,
     theoretical_metrics,
 )
@@ -274,6 +278,64 @@ class UnifiedModelsAndExperimentTests(unittest.TestCase):
         summarized = summarize_replications([synth, synth])[0]
         self.assertTrue(summarized["Wq_theory_in_95_ci"])
         self.assertEqual(summarized["Wq_relative_error_percent"], 0.0)
+
+    def test_student_t_confidence_intervals_nonconstant_replications(self):
+        expected_criticals = {
+            2: 12.706204736174696,   # df=1
+            10: 2.2621571627409915,  # df=9
+            32: 2.0395134463964077,  # df=31
+            100: 1.9842169515086827, # df=99
+        }
+        for n, expected_t in expected_criticals.items():
+            with self.subTest(replications=n):
+                values = [float(i + (i % 3)) for i in range(n)]
+                mean = sum(values) / n
+                s = math.sqrt(sum((v - mean) ** 2 for v in values) / (n - 1))
+                expected_half_width = expected_t * s / math.sqrt(n)
+                self.assertAlmostEqual(student_t_critical_95(n - 1), expected_t, places=7)
+
+                ci = confidence_intervals({"Wq": values})["Wq"]
+                self.assertAlmostEqual(ci["mean"], mean, places=10)
+                self.assertAlmostEqual((ci["high"] - ci["low"]) / 2.0, expected_half_width, places=7)
+                if n > 30:
+                    normal_half_width = 1.96 * s / math.sqrt(n)
+                    self.assertGreater((ci["high"] - ci["low"]) / 2.0, normal_half_width)
+
+    def test_summarize_replications_derives_and_groups_by_actual_parameters(self):
+        # S02 label reused with mu=2.0 instead of default mu=1.0 -> Wq_theory = 3/14 ≈ 0.214286.
+        custom_s02 = QueueScenario("S02", "M/M/1", 0.6, 2.0, 1, None, 0.3)
+        custom_rows = [
+            run_replication(custom_s02, seed=10 + i, warmup=2.0, observation=10.0)
+            for i in range(2)
+        ]
+        # Second group also using S02 but default mu=1.0, plus a completely custom scenario ID.
+        default_s02 = SCENARIOS_BY_ID["S02"]
+        default_row = run_replication(default_s02, seed=20, warmup=2.0, observation=10.0)
+        brand_new = QueueScenario("CUSTOM_MM2", "M/M/c", 1.5, 1.5, 2, None, 0.5)
+        brand_new_row = run_replication(brand_new, seed=30, warmup=2.0, observation=10.0)
+
+        summary = summarize_replications([*custom_rows, default_row, brand_new_row])
+        self.assertEqual(len(summary), 3)
+
+        by_key = {(row["scenario_id"], row["service_rate"]): row for row in summary}
+        s02_custom_summary = by_key[("S02", 2.0)]
+        self.assertEqual(s02_custom_summary["replications"], 2)
+        self.assertEqual(s02_custom_summary["arrival_rate"], 0.6)
+        self.assertEqual(s02_custom_summary["service_rate"], 2.0)
+        self.assertAlmostEqual(s02_custom_summary["load"], 0.3)
+        self.assertAlmostEqual(s02_custom_summary["Wq_theory"], 3.0 / 14.0)
+
+        s02_default_summary = by_key[("S02", 1.0)]
+        self.assertEqual(s02_default_summary["replications"], 1)
+        self.assertAlmostEqual(s02_default_summary["Wq_theory"], 1.5)
+
+        custom_id_summary = by_key[("CUSTOM_MM2", 1.5)]
+        self.assertEqual(custom_id_summary["model"], "M/M/c")
+        self.assertAlmostEqual(custom_id_summary["load"], 0.5)
+
+        bad_load_row = dict(custom_rows[0], load=0.99)
+        with self.assertRaises(ValueError):
+            summarize_replications([bad_load_row])
 
 
 if __name__ == "__main__":

@@ -256,38 +256,82 @@ def little_law_gaps(metrics: Dict[str, Any]) -> Dict[str, Optional[float]]:
     }
 
 
-_T_CRITICAL_95: Dict[int, float] = {
-    1: 12.706,
-    2: 4.303,
-    3: 3.182,
-    4: 2.776,
-    5: 2.571,
-    6: 2.447,
-    7: 2.365,
-    8: 2.306,
-    9: 2.262,
-    10: 2.228,
-    11: 2.201,
-    12: 2.179,
-    13: 2.160,
-    14: 2.145,
-    15: 2.131,
-    16: 2.120,
-    17: 2.110,
-    18: 2.101,
-    19: 2.093,
-    20: 2.086,
-    21: 2.080,
-    22: 2.074,
-    23: 2.069,
-    24: 2.064,
-    25: 2.060,
-    26: 2.056,
-    27: 2.052,
-    28: 2.048,
-    29: 2.045,
-    30: 2.042,
-}
+def _betacf(a: float, b: float, x: float) -> float:
+    """Evaluate continued fraction for the regularized incomplete beta function."""
+    max_iter = 200
+    eps = 3e-15
+    fpmin = 1e-300
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fpmin:
+        d = fpmin
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_iter + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fpmin:
+            d = fpmin
+        c = 1.0 + aa / c
+        if abs(c) < fpmin:
+            c = fpmin
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < eps:
+            break
+    return h
+
+
+def _regularized_incomplete_beta(a: float, b: float, x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(
+        math.lgamma(a + b)
+        - math.lgamma(a)
+        - math.lgamma(b)
+        + a * math.log(x)
+        + b * math.log(1.0 - x)
+    )
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _betacf(a, b, x) / a
+    return 1.0 - bt * _betacf(b, a, 1.0 - x) / b
+
+
+def student_t_critical_95(df: int) -> float:
+    """Return the exact two-sided 95% Student-t critical value t_{0.975, df}."""
+    if isinstance(df, bool) or not isinstance(df, int) or df < 1:
+        raise ValueError("df must be a positive integer")
+    if df == 1:
+        return math.tan(0.475 * math.pi)
+    if df == 2:
+        return math.sqrt(2.0 * 0.95 * 0.95 / (1.0 - 0.95 * 0.95))
+    a = 0.5 * df
+    b = 0.5
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if _regularized_incomplete_beta(a, b, mid) < 0.05:
+            lo = mid
+        else:
+            hi = mid
+    x = 0.5 * (lo + hi)
+    return math.sqrt(df * (1.0 - x) / x)
 
 
 def confidence_intervals(
@@ -305,7 +349,7 @@ def confidence_intervals(
             results[name] = {"mean": mean, "low": None, "high": None}
             continue
         variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
-        half_width = _T_CRITICAL_95.get(len(values) - 1, 1.96) * math.sqrt(
+        half_width = student_t_critical_95(len(values) - 1) * math.sqrt(
             variance / len(values)
         )
         results[name] = {
@@ -316,15 +360,102 @@ def confidence_intervals(
     return results
 
 
+def _scenario_from_row(row: Dict[str, Any]) -> Tuple[Tuple[Any, ...], QueueScenario]:
+    """Build and validate a QueueScenario directly from a run-level row."""
+    scenario_id = row.get("scenario_id")
+    if not isinstance(scenario_id, str) or not scenario_id:
+        raise ValueError("row must contain a non-empty scenario_id")
+
+    base = SCENARIOS_BY_ID.get(scenario_id)
+    if "model" in row:
+        model = row["model"]
+    elif base is not None:
+        model = base.model
+    else:
+        raise ValueError(f"Unknown scenario_id {scenario_id!r} requires 'model'")
+
+    if "arrival_rate" in row:
+        arrival_rate = row["arrival_rate"]
+    elif base is not None:
+        arrival_rate = base.arrival_rate
+    else:
+        raise ValueError(f"Scenario {scenario_id!r} requires 'arrival_rate'")
+
+    if "service_rate" in row:
+        service_rate = row["service_rate"]
+    elif base is not None:
+        service_rate = base.service_rate
+    else:
+        raise ValueError(f"Scenario {scenario_id!r} requires 'service_rate'")
+
+    if "servers" in row:
+        servers = row["servers"]
+    elif base is not None and model == base.model:
+        servers = base.servers
+    else:
+        servers = None
+
+    if "capacity" in row:
+        capacity = row["capacity"]
+    elif base is not None and model == base.model:
+        capacity = base.capacity
+    else:
+        capacity = None
+
+    if isinstance(arrival_rate, bool) or isinstance(service_rate, bool):
+        raise ValueError("arrival_rate and service_rate must be real numbers")
+    arrival_rate_f = float(arrival_rate)
+    service_rate_f = float(service_rate)
+
+    if model in {"M/M/inf", "M/M/n/n"}:
+        computed_load = arrival_rate_f / service_rate_f
+    else:
+        if isinstance(servers, bool) or not isinstance(servers, int) or servers <= 0:
+            raise ValueError("servers must be a positive integer for finite-server models")
+        computed_load = arrival_rate_f / (servers * service_rate_f)
+
+    if "load" in row and row["load"] is not None:
+        provided_load = row["load"]
+        if isinstance(provided_load, bool) or not math.isfinite(float(provided_load)):
+            raise ValueError("load must be positive and finite")
+        if not math.isclose(float(provided_load), computed_load, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                f"Inconsistent load {provided_load!r} for parameters "
+                f"(expected {computed_load!r})"
+            )
+
+    scenario = QueueScenario(
+        scenario_id=scenario_id,
+        model=model,
+        arrival_rate=arrival_rate_f,
+        service_rate=service_rate_f,
+        servers=servers,
+        capacity=capacity,
+        load=computed_load,
+    )
+    key = (
+        scenario.scenario_id,
+        scenario.model,
+        scenario.arrival_rate,
+        scenario.service_rate,
+        scenario.servers,
+        scenario.capacity,
+    )
+    return key, scenario
+
+
 def summarize_replications(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Aggregate run-level rows by scenario with 95% CIs and analytical references."""
-    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    """Aggregate run-level rows by actual configuration with 95% CIs and theory."""
+    grouped: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+    scenarios_by_group: Dict[Tuple[Any, ...], QueueScenario] = {}
     for row in rows:
-        grouped.setdefault(row["scenario_id"], []).append(row)
+        key, scenario = _scenario_from_row(row)
+        grouped.setdefault(key, []).append(row)
+        scenarios_by_group[key] = scenario
 
     summary: List[Dict[str, Any]] = []
-    for scenario_id, replications in grouped.items():
-        scenario = SCENARIOS_BY_ID[scenario_id]
+    for key, replications in grouped.items():
+        scenario = scenarios_by_group[key]
         intervals = confidence_intervals(
             {
                 name: [replication[name] for replication in replications]
@@ -333,7 +464,7 @@ def summarize_replications(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         )
         theoretical = theoretical_metrics(scenario)
         row: Dict[str, Any] = {
-            "scenario_id": scenario_id,
+            "scenario_id": scenario.scenario_id,
             "model": scenario.model,
             "replications": len(replications),
             "arrival_rate": scenario.arrival_rate,

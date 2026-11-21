@@ -14,8 +14,10 @@ A single-threaded event dispatcher that processes events in strict timestamp ord
 using a centralized priority queue. Ideal for debugging and small simulations.
 """
 from __future__ import annotations
+from numbers import Real
 from typing import Dict, List, Optional, Tuple, Type
 import time
+import math
 import logging
 
 from bkitevsim.core.event import Event
@@ -84,12 +86,22 @@ class SequentialEventDispatcher:
         lp.send_event = self.schedule_event
         logger.debug(f"Registered LP {lp.lp_id}")
     
+    def _validate_event_time(self, event: Event) -> None:
+        if (
+            isinstance(event.timestamp, bool)
+            or not isinstance(event.timestamp, Real)
+            or not math.isfinite(event.timestamp)
+            or event.timestamp < self.current_time
+        ):
+            raise ValueError("event timestamp must be finite and not precede current time")
+
     def schedule_event(self, event: Event) -> None:
         """Schedule an event for processing.
         
         Args:
             event: The event to schedule.
         """
+        self._validate_event_time(event)
         self.event_queue.push(event)
         logger.debug(f"Scheduled: {event}")
     
@@ -113,13 +125,17 @@ class SequentialEventDispatcher:
         
         # Main simulation loop
         while not self.event_queue.is_empty():
-            event = self.event_queue.pop()
+            event = self.event_queue.peek()
             if event is None:
                 break
             
-            # Check simulation end condition
+            # Check simulation end condition before popping so future events remain queued
             if event.timestamp > self.end_time:
                 logger.debug(f"Event at t={event.timestamp:.4f} exceeds end_time={self.end_time}")
+                break
+
+            event = self.event_queue.pop()
+            if event is None:
                 break
             
             # Advance global time
@@ -221,6 +237,7 @@ class DistributedEventDispatcher(SequentialEventDispatcher):
         Args:
             event: The event to schedule.
         """
+        self._validate_event_time(event)
         sequence = self._event_sequence
         self._event_sequence += 1
         queue = self._lp_queues.get(event.receiver_id)

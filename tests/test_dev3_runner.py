@@ -88,7 +88,7 @@ class SharedContractAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported queueing event type: REQUEST"):
             station.handle_event(Event(0, 0, 1, "REQUEST", {"job_id": "A"}))
 
-    def test_cutoff_keeps_job_state_but_current_dispatcher_pops_first_future_event(self):
+    def test_cutoff_keeps_job_state_and_preserves_future_event(self):
         station = MMcQueue(1, lambda job: 1, maxServer=1)
         dispatcher = SequentialEventDispatcher(end_time=0)
         dispatcher.register_lp(station)
@@ -96,7 +96,7 @@ class SharedContractAuditTests(unittest.TestCase):
         stats = dispatcher.run()
         self.assertEqual(stats["events_processed"], 1)
         self.assertEqual(station.busy_servers, 1)
-        self.assertTrue(dispatcher.event_queue.is_empty())
+        self.assertEqual(dispatcher.event_queue.peek().timestamp, 1)
 
     def test_failed_sampler_leaves_admission_without_a_completion_event(self):
         station = MMcQueue(1, lambda job: 0, maxServer=1)
