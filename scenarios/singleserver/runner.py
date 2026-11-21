@@ -8,7 +8,7 @@ from typing import Callable
 
 from bkitevsim.dispatchers.sequential_eventdispatcher import SequentialEventDispatcher
 from bkitevsim.models.queueing import QueueingLogicalProcess
-from bkitevsim.models.single_queue import MM1, MM1K, MMInfinity
+from bkitevsim.models.single_queue import MM1KQueue, MM1Queue, MMInfQueue
 from bkitevsim.models.common.arrival import PoissonArrivalLP
 from bkitevsim.models.common.sampling import ExponentialServiceSampler
 from scenarios.singleserver.observer import QueueObserver
@@ -149,7 +149,7 @@ def run_mm1(
     observer: QueueObserver | None = None,
 ) -> MM1RunResult:
     """Run one M/M/1 sample path through ``end_time`` (inclusive)."""
-    result = _run_queue_model(lambda_rate, mu, end_time, seed, trace, MM1, observer)
+    result = _run_queue_model(lambda_rate, mu, end_time, seed, trace, MM1Queue, observer)
     if result.servers != 1 or result.capacity is not None or result.blocked_jobs != 0:
         raise RuntimeError("M/M/1 must not block arrivals")
     return MM1RunResult(**vars(result))
@@ -168,8 +168,8 @@ def run_mm1k(
     """Run one finite-capacity M/M/1/K sample path through ``end_time``."""
     result = _run_queue_model(
         lambda_rate, mu, end_time, seed, trace,
-        lambda lp_id, service_time_sampler, **callbacks: MM1K(
-            lp_id, service_time_sampler, k, **callbacks
+        lambda lp_id, service_time_sampler, **callbacks: MM1KQueue(
+            lp_id, service_time_sampler, K=k, **callbacks
         ),
         observer,
     )
@@ -193,7 +193,7 @@ def run_mm_infinity(
     observer: QueueObserver | None = None,
 ) -> MMInfinityRunResult:
     """Run one unlimited-server M/M/infinity sample path through ``end_time``."""
-    result = _run_queue_model(lambda_rate, mu, end_time, seed, trace, MMInfinity, observer)
+    result = _run_queue_model(lambda_rate, mu, end_time, seed, trace, MMInfQueue, observer)
     if (
         result.servers is not None or result.capacity is not None
         or result.blocked_jobs != 0 or result.offered_jobs != result.admitted_jobs

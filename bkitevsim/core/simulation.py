@@ -105,22 +105,34 @@ class Simulation:
                 self._model_factories[name + "_factory"] = factory
                 logger.debug(f"Registered model '{name}' in simulation")
     
-    def create_lp(self, lp_id: int, model_name: str, **params) -> LogicalProcess:
+    def create_lp(
+        self,
+        lp_id: int,
+        model_name: str,
+        *,
+        model_params: Optional[Dict[str, Any]] = None,
+        **params,
+    ) -> LogicalProcess:
         """Create an LP from a registered model.
         
         Args:
             lp_id: Unique identifier for the LP.
             model_name: Name of the registered model.
+            model_params: Explicit model constructor parameters, including reserved CLI names.
             **params: Additional parameters passed to the model constructor.
             
         Returns:
             The created LogicalProcess instance.
             
         Raises:
-            ValueError: If model_name is not registered.
+            ValueError: If model_name is not registered or lp_id already exists.
         """
+        if lp_id in self.lps:
+            raise ValueError(f"LP with ID {lp_id} already exists")
         if model_name not in self._model_factories:
             raise ValueError(f"Model '{model_name}' not registered. Available: {list(self._model_factories.keys())}")
+        if model_params is not None and not isinstance(model_params, dict):
+            raise TypeError("model_params must be a dictionary or None")
         
         lp_class = self._model_factories[model_name]
         factory = self._model_factories.get(model_name + "_factory")
@@ -132,6 +144,8 @@ class Simulation:
         # Also ensure num_lps is passed if available (needed by some factory functions)
         if "num_lps" in params:
             filtered_params["num_lps"] = params["num_lps"]
+        if model_params:
+            filtered_params.update(model_params)
         
         if factory:
             lp = factory(lp_id=lp_id, **filtered_params)
@@ -141,20 +155,31 @@ class Simulation:
         self.lps[lp_id] = lp
         return lp
     
-    def create_lps(self, model_name: str, count: int, **params) -> List[LogicalProcess]:
-        """Create multiple LPs of the same model.
+    def create_lps(
+        self,
+        model_name: str,
+        count: int,
+        *,
+        model_params: Optional[Dict[str, Any]] = None,
+        **params,
+    ) -> List[LogicalProcess]:
+        """Create multiple LPs of the same model, allocating IDs after existing LPs.
         
         Args:
             model_name: Name of the registered model.
             count: Number of LPs to create.
+            model_params: Explicit model constructor parameters passed to each LP.
             **params: Additional parameters passed to each model constructor.
             
         Returns:
             List of created LogicalProcess instances.
         """
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError("count must be a non-negative integer")
         lps = []
-        for i in range(count):
-            lp = self.create_lp(i, model_name, **params)
+        start_id = max(self.lps, default=-1) + 1
+        for i in range(start_id, start_id + count):
+            lp = self.create_lp(i, model_name, model_params=model_params, **params)
             lps.append(lp)
         return lps
     

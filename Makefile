@@ -11,7 +11,7 @@
 PYTHON ?= python3
 PIP ?= $(PYTHON) -m pip
 
-.PHONY: install samples test test-verbose scenario-coroutine app-distributed app-synchronous run-apps clean help
+.PHONY: install samples test test-verbose queueing-experiment scenario-coroutine app-distributed app-synchronous run-apps clean help
 
 # Default target
 help:
@@ -19,13 +19,14 @@ help:
 	@echo ""
 	@echo "Usage: make <target>"
 	@echo ""
-	@echo "  samples            - Run all sample apps"
-	@echo "  test               - Run the complete unittest suite"
-	@echo "  scenario-coroutine - Run coroutine network simulation scenario"
-	@echo "  app-distributed    - Run distributed sequential dispatcher app"
-	@echo "  app-synchronous    - Run simple synchronous app (no asyncio)"
-	@echo "  run-apps           - Run a specific app (EXAMPLE=module_name)"
-	@echo "  clean              - Clean build artifacts"
+	@echo "  samples             - Run all sample apps"
+	@echo "  test                - Run the complete unittest suite"
+	@echo "  queueing-experiment - Run the 26-scenario queueing experiment matrix"
+	@echo "  scenario-coroutine  - Run coroutine network simulation scenario"
+	@echo "  app-distributed     - Run distributed sequential dispatcher app"
+	@echo "  app-synchronous     - Run simple synchronous app (no asyncio)"
+	@echo "  run-apps            - Run a specific app (EXAMPLE=module_name)"
+	@echo "  clean               - Clean build artifacts"
 
 
 # Run samples
@@ -33,6 +34,9 @@ samples: scenario-coroutine app-distributed app-synchronous
 
 test test-verbose:
 	$(PYTHON) -m unittest discover -s tests -p "test_*.py" -v
+
+queueing-experiment:
+	$(PYTHON) -m scenarios.queueing_experiment $(ARGS)
 
 # Run coroutine event loop example (network simulation)
 scenario-coroutine:
