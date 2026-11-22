@@ -54,6 +54,7 @@ class MetricsCollector:
         self.departures = 0
 
         # Only observation-arrival admitted jobs belong to delay averages.
+        self._observed: set[str] = set()
         self._pending: dict[str, tuple[float, float | None]] = {}
         self._waiting_times: list[float] = []
         self._response_times: list[float] = []
@@ -73,7 +74,6 @@ class MetricsCollector:
         t = self._valid_time(timestamp)
         if t < self._last_callback_time:
             raise ValueError("callback timestamps must be nondecreasing")
-        self._last_callback_time = t
         return t
 
     def _in_window(self, t: float) -> bool:
@@ -97,12 +97,14 @@ class MetricsCollector:
             raise ValueError("job_id must be a nonempty string")
         if not isinstance(admitted, bool):
             raise ValueError("admitted must be a bool")
+        if self._in_window(t) and job_id in self._observed:
+            raise ValueError(f"duplicate observed job_id: {job_id!r}")
+        self._last_callback_time = t
         if not self._in_window(t):
             return
+        self._observed.add(job_id)
         self.offered += 1
         if admitted:
-            if job_id in self._pending:
-                raise ValueError(f"duplicate observed job_id: {job_id!r}")
             self.admitted += 1
             self._pending[job_id] = (t, None)
         else:
@@ -112,25 +114,33 @@ class MetricsCollector:
         """Record service start for an observation-arrival job."""
         t = self._check_callback(t)
         if job_id not in self._pending:
+            if job_id in self._observed:
+                raise ValueError(f"invalid service start for {job_id!r}")
+            self._last_callback_time = t
             return  # Warm-up arrivals are excluded from delay cohorts.
         arrival, previous_start = self._pending[job_id]
         if previous_start is not None or t < arrival:
             raise ValueError(f"invalid service start for {job_id!r}")
+        self._last_callback_time = t
         self._pending[job_id] = (arrival, t)
 
     def on_completion(self, job_id: str, t: float) -> None:
         """Count in-window departures and complete observation-arrival job delays."""
         t = self._check_callback(t)
-        if self._in_window(t):
-            self.departures += 1  # Includes jobs admitted before the observation window.
-        record = self._pending.pop(job_id, None)
-        if record is None:
-            return
-        arrival, start = record
-        if start is None or not (arrival <= start <= t):
+        record = self._pending.get(job_id)
+        if record is None and job_id in self._observed:
             raise ValueError(f"invalid job lifecycle for {job_id!r}")
-        self._waiting_times.append(start - arrival)
-        self._response_times.append(t - arrival)
+        if record is not None:
+            arrival, start = record
+            if start is None or not (arrival <= start <= t):
+                raise ValueError(f"invalid job lifecycle for {job_id!r}")
+        self._last_callback_time = t
+        if self._in_window(t):
+            self.departures += 1
+        if record is not None:
+            del self._pending[job_id]
+            self._waiting_times.append(start - arrival)
+            self._response_times.append(t - arrival)
 
     def on_state_change(self, t: float, queue_length: int, busy_servers: int) -> None:
         """Integrate the old state, then replace it with the new snapshot."""
@@ -143,6 +153,7 @@ class MetricsCollector:
         if self.servers is None and queue_length:
             raise ValueError("infinite-server model cannot have waiting jobs")
         self._integrate_to(t)
+        self._last_callback_time = t
         self._queue_length = queue_length
         self._busy_servers = busy_servers
 
