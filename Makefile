@@ -11,7 +11,7 @@
 PYTHON ?= python3
 PIP ?= $(PYTHON) -m pip
 
-.PHONY: install samples test test-verbose queueing-experiment scenario-coroutine app-distributed app-synchronous run-apps clean help
+.PHONY: install samples test test-verbose queueing-experiment tandem-network report-artifacts scenario-coroutine app-distributed app-synchronous run-apps clean help
 
 # Default target
 help:
@@ -22,6 +22,8 @@ help:
 	@echo "  samples             - Run all sample apps"
 	@echo "  test                - Run the complete unittest suite"
 	@echo "  queueing-experiment - Run the 26-scenario queueing experiment matrix"
+	@echo "  tandem-network      - Run the two-stage tandem M/M/1 -> M/M/1 network"
+	@echo "  report-artifacts    - Run 26 scenarios (adaptive CI), Welch check, and R1-R8 plots"
 	@echo "  scenario-coroutine  - Run coroutine network simulation scenario"
 	@echo "  app-distributed     - Run distributed sequential dispatcher app"
 	@echo "  app-synchronous     - Run simple synchronous app (no asyncio)"
@@ -37,6 +39,12 @@ test test-verbose:
 
 queueing-experiment:
 	$(PYTHON) -m scenarios.queueing_experiment $(ARGS)
+
+tandem-network:
+	$(PYTHON) -m scenarios.tandem_queue_network $(ARGS)
+
+report-artifacts:
+	$(PYTHON) -m scenarios.report_artifacts $(ARGS)
 
 # Run coroutine event loop example (network simulation)
 scenario-coroutine:
@@ -57,7 +65,7 @@ app-synchronous:
 run-apps:
 	@if [ -z "$(EXAMPLE)" ]; then \
 		echo "Usage: make run-apps EXAMPLE=<module_name>"; \
-		echo "Available apps: scenarios.coroutine_network_sim, scenarios.singleserver.cli, scenarios.multiserver_sim, scenarios.async_task_demo, apps.distributed_sequential_app, apps.synchronous_sequential_app"; \
+		echo "Available apps: scenarios.queueing_experiment, scenarios.tandem_queue_network, scenarios.queue_async_demo, scenarios.async_task_demo, scenarios.report_artifacts, scenarios.coroutine_network_sim, scenarios.singleserver.cli, scenarios.multiserver_sim, apps.distributed_sequential_app, apps.synchronous_sequential_app"; \
 		exit 1; \
 	fi
 	@echo "Running example: $(EXAMPLE)..."
