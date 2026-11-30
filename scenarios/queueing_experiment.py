@@ -19,7 +19,7 @@ import logging
 import math
 from pathlib import Path
 import random
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from bkitevsim.dispatchers.sequential_eventdispatcher import SequentialEventDispatcher
 from bkitevsim.metrics import (
@@ -27,8 +27,10 @@ from bkitevsim.metrics import (
     QueueScenario,
     SCENARIOS,
     SCENARIOS_BY_ID,
+    confidence_intervals,
     little_law_gaps,
     summarize_replications,
+    theoretical_metrics,
 )
 from bkitevsim.models import (
     ExponentialServiceSampler,
@@ -192,6 +194,214 @@ def run_experiments(
     return rows
 
 
+def _max_relative_half_width(
+    scenario: QueueScenario,
+    scenario_rows: Sequence[Dict[str, Any]],
+    precision_metrics: Sequence[str],
+    near_zero_floor: float = 0.01,
+) -> Tuple[Optional[float], Optional[str]]:
+    """Return the largest relative 95% CI half-width across non-near-zero metrics."""
+    theory = theoretical_metrics(scenario)
+    worst_rel: Optional[float] = None
+    worst_metric: Optional[str] = None
+    for metric in precision_metrics:
+        th_val = theory.get(metric)
+        if th_val is None or abs(th_val) < near_zero_floor:
+            continue
+        stats = confidence_intervals({metric: [row.get(metric) for row in scenario_rows]})[metric]
+        mean = stats["mean"]
+        low = stats["low"]
+        high = stats["high"]
+        hw = (high - low) / 2.0 if low is not None and high is not None else None
+        if mean is None or hw is None or abs(mean) < near_zero_floor:
+            continue
+        rel = hw / abs(mean)
+        if worst_rel is None or rel > worst_rel:
+            worst_rel = rel
+            worst_metric = metric
+    return worst_rel, worst_metric
+
+
+def run_precision_experiments(
+    scenarios: Iterable[QueueScenario],
+    initial_replications: int = 10,
+    warmup: float = 1_000.0,
+    observation: float = 10_000.0,
+    base_seed: int = 261_000,
+    *,
+    target_rel_half_width: float = 0.10,
+    max_replications: int = 30,
+    batch_size: int = 5,
+    precision_metrics: Sequence[str] = ("Wq", "Pblock", "X", "L", "Lq"),
+    quiet: bool = False,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Run initial replications and add independent runs where relative 95% CI exceeds target."""
+    if (
+        isinstance(initial_replications, bool)
+        or not isinstance(initial_replications, int)
+        or initial_replications < 2
+    ):
+        raise ValueError("initial_replications must be an integer >= 2")
+    if (
+        isinstance(max_replications, bool)
+        or not isinstance(max_replications, int)
+        or max_replications < initial_replications
+    ):
+        raise ValueError("max_replications must be >= initial_replications")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    if not math.isfinite(target_rel_half_width) or target_rel_half_width <= 0:
+        raise ValueError("target_rel_half_width must be positive and finite")
+
+    all_rows: List[Dict[str, Any]] = []
+    audit: List[Dict[str, Any]] = []
+    for scenario in scenarios:
+        scenario_number = int(scenario.scenario_id[1:])
+        scenario_rows: List[Dict[str, Any]] = []
+
+        def _append_runs(start_idx: int, end_idx: int) -> None:
+            for replication in range(start_idx, end_idx):
+                seed = base_seed + scenario_number * 100_000 + replication
+                if not quiet:
+                    print(
+                        f"{scenario.scenario_id} replication {replication + 1}/{end_idx} "
+                        f"(seed={seed})",
+                        flush=True,
+                    )
+                scenario_rows.append(
+                    run_replication(
+                        scenario,
+                        seed=seed,
+                        warmup=warmup,
+                        observation=observation,
+                    )
+                )
+
+        _append_runs(0, initial_replications)
+        init_rel, init_metric = _max_relative_half_width(
+            scenario, scenario_rows, precision_metrics
+        )
+        cur_rel, cur_metric = init_rel, init_metric
+        while (
+            cur_rel is not None
+            and cur_rel > target_rel_half_width
+            and len(scenario_rows) < max_replications
+        ):
+            next_end = min(len(scenario_rows) + batch_size, max_replications)
+            _append_runs(len(scenario_rows), next_end)
+            cur_rel, cur_metric = _max_relative_half_width(
+                scenario, scenario_rows, precision_metrics
+            )
+
+        all_rows.extend(scenario_rows)
+        audit.append(
+            {
+                "scenario_id": scenario.scenario_id,
+                "model": scenario.model,
+                "initial_replications": initial_replications,
+                "final_replications": len(scenario_rows),
+                "expanded": len(scenario_rows) > initial_replications,
+                "initial_max_rel_hw": init_rel,
+                "initial_limiting_metric": init_metric,
+                "final_max_rel_hw": cur_rel,
+                "final_limiting_metric": cur_metric,
+            }
+        )
+    return all_rows, audit
+
+
+def run_welch_trace(
+    scenario: QueueScenario,
+    seeds: Sequence[int],
+    horizon: float = 4_000.0,
+    bin_width: float = 50.0,
+    moving_window: int = 5,
+) -> Dict[str, Any]:
+    """Compute binned system-size trajectories and Welch moving average for initial-bias review."""
+    if not seeds:
+        raise ValueError("seeds must not be empty")
+    if not math.isfinite(horizon) or horizon <= 0 or not math.isfinite(bin_width) or bin_width <= 0:
+        raise ValueError("horizon and bin_width must be positive and finite")
+    num_bins = int(round(horizon / bin_width))
+    if num_bins < 2:
+        raise ValueError("horizon must span at least two bins")
+
+    bin_totals = [0.0] * num_bins
+    for seed in seeds:
+        master = random.Random(seed)
+        arrival_seed = master.getrandbits(64)
+        service_seed = master.getrandbits(64)
+
+        areas = [0.0] * num_bins
+        last_t = 0.0
+        cur_n = 0
+
+        def _integrate(to_t: float) -> None:
+            nonlocal last_t
+            t_end = min(to_t, horizon)
+            if t_end <= last_t:
+                return
+            t_pos = last_t
+            while t_pos < t_end:
+                idx = min(int(t_pos // bin_width), num_bins - 1)
+                bin_end = min((idx + 1) * bin_width, t_end)
+                areas[idx] += cur_n * (bin_end - t_pos)
+                t_pos = bin_end
+            last_t = t_end
+
+        def _on_state(timestamp: float, waiting: int, busy: int) -> None:
+            nonlocal cur_n
+            _integrate(timestamp)
+            cur_n = waiting + busy
+
+        sampler = ExponentialServiceSampler(mu=scenario.service_rate, seed=service_seed)
+        # Lightweight proxy collector to reuse build_queue_lp with custom state-change callback.
+        class _BinHook:
+            on_arrival = None
+            on_service_start = None
+            on_completion = None
+            on_state_change = staticmethod(_on_state)
+
+        queue = build_queue_lp(scenario, lp_id=1, service_time_sampler=sampler, collector=_BinHook())  # type: ignore[arg-type]
+        source = PoissonArrivalLP(
+            lp_id=0,
+            receiver_id=1,
+            lambda_rate=scenario.arrival_rate,
+            end_time=horizon,
+            seed=arrival_seed,
+            inclusive_end=False,
+        )
+        dispatcher = SequentialEventDispatcher(end_time=horizon)
+        dispatcher.register_lp(source)
+        dispatcher.register_lp(queue)
+        dispatcher.run()
+        _integrate(horizon)
+
+        for i in range(num_bins):
+            bin_totals[i] += areas[i] / bin_width
+
+    num_seeds = len(seeds)
+    raw_means = [val / num_seeds for val in bin_totals]
+    smoothed: List[float] = []
+    for i in range(num_bins):
+        w = min(moving_window, i, num_bins - 1 - i)
+        window_slice = raw_means[i - w : i + w + 1]
+        smoothed.append(sum(window_slice) / len(window_slice))
+
+    bin_centers = [(i + 0.5) * bin_width for i in range(num_bins)]
+    return {
+        "scenario_id": scenario.scenario_id,
+        "model": scenario.model,
+        "bin_width": bin_width,
+        "horizon": horizon,
+        "replications": num_seeds,
+        "bin_centers": bin_centers,
+        "raw_mean_N": raw_means,
+        "welch_smoothed_N": smoothed,
+        "theory_L": theoretical_metrics(scenario)["L"],
+    }
+
+
 def _write_csv(path: Path, rows: List[Dict[str, Any]]) -> None:
     if not rows:
         raise ValueError("No experiment results to write")
@@ -213,6 +423,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Scenario ID to run; repeat to select multiple (default: all 26)",
     )
     parser.add_argument("--replications", type=int, default=10)
+    parser.add_argument(
+        "--adaptive-target",
+        type=float,
+        default=None,
+        help="Optional relative 95%% CI half-width target (e.g. 0.10) to add replications",
+    )
+    parser.add_argument(
+        "--max-replications",
+        type=int,
+        default=30,
+        help="Maximum replications per scenario when --adaptive-target is set",
+    )
     parser.add_argument("--warmup", type=float, default=1_000.0)
     parser.add_argument("--observation", type=float, default=10_000.0)
     parser.add_argument("--seed", type=int, default=261_000)
@@ -230,14 +452,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         dict.fromkeys(args.scenario or [scenario.scenario_id for scenario in SCENARIOS])
     )
     selected = [SCENARIOS_BY_ID[scenario_id] for scenario_id in selected_ids]
-    rows = run_experiments(
-        selected,
-        replications=args.replications,
-        warmup=args.warmup,
-        observation=args.observation,
-        base_seed=args.seed,
-        quiet=args.quiet,
-    )
+    if args.adaptive_target is not None:
+        rows, _audit = run_precision_experiments(
+            selected,
+            initial_replications=args.replications,
+            warmup=args.warmup,
+            observation=args.observation,
+            base_seed=args.seed,
+            target_rel_half_width=args.adaptive_target,
+            max_replications=args.max_replications,
+            quiet=args.quiet,
+        )
+    else:
+        rows = run_experiments(
+            selected,
+            replications=args.replications,
+            warmup=args.warmup,
+            observation=args.observation,
+            base_seed=args.seed,
+            quiet=args.quiet,
+        )
     summary = summarize_replications(rows)
     _write_csv(args.output, rows)
     summary_path = args.output.with_name(f"{args.output.stem}_summary.csv")

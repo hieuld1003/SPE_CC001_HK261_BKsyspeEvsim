@@ -48,12 +48,19 @@ python -m scenarios.singleserver.cli --model mm1k --lambda-rate 1.2 --mu 1.0 --k
 python -m scenarios.multiserver_sim mmc --arrival-rate 1.2 --service-rate 1.0 --servers 2 --horizon 1000 --seed 42
 python -m scenarios.multiserver_sim mmck --arrival-rate 2.4 --service-rate 1.0 --servers 2 --capacity 4 --horizon 1000 --seed 42
 
-# Unified 26-scenario Phase 2 experiment runner (warm-up=1000, observation=10000, drain, CSV output)
+# Unified 26-scenario Phase 2 experiment runner (primary benchmark: warm-up=1000, observation=10000, drain, CSV output)
 python -m scenarios.queueing_experiment --scenario S02 --scenario S15 --replications 2 --warmup 100 --observation 1000 --seed 261000 --output results/pilot.csv
-python -m scenarios.queueing_experiment --replications 10 --warmup 1000 --observation 10000 --seed 261000 --output results/phase2_runs.csv
+python -m scenarios.queueing_experiment --replications 10 --adaptive-target 0.10 --max-replications 30 --warmup 1000 --observation 10000 --seed 261000 --output results/phase2_runs.csv
 
-# Async request/ACK scheduler demo (simulation-time deadlines)
+# Generate Phase 2 figures (R1-R8, Welch bias plot) and summary bundle (requires matplotlib)
+python -m scenarios.phase2_report_artifacts --runs-csv results/phase2_runs.csv --fig-dir Spe-Ass-Spec-CC001/graphics
+
+# Two-stage open tandem M/M/1 -> M/M/1 queueing network (Jackson/Burke comparison)
+python -m scenarios.tandem_queue_network --arrival-rate 0.6 --mu1 1.0 --mu2 1.2 --replications 10
+
+# Async request/ACK scheduler demo and 6-model queue-integrated async fixture
 python -m scenarios.async_task_demo --trace
+python -m scenarios.queue_async_demo --model mmck
 
 # Run full unittest suite
 python -m unittest discover -s tests -p "test_*.py" -v
@@ -64,9 +71,9 @@ python -m unittest discover -s tests -p "test_*.py" -v
 - `bkitevsim/queues/` — Timestamp-ordered `LadderQueue` and `PriorityQueue`
 - `bkitevsim/dispatchers/` — `SequentialEventDispatcher` and `DistributedEventDispatcher`
 - `bkitevsim/models/` — Shared `QueueingLogicalProcess`, single-server (`MM1Queue`, `MM1KQueue`, `MMInfQueue`), multi-server (`MMcQueue`, `MMcKQueue`, `MMnnQueue`) with unified `maxServer`/`K` parameters, and arrival/service helpers (`PoissonArrivalLP`, `ExponentialServiceSampler`)
-- `bkitevsim/metrics/` — `MetricsCollector`, 26-scenario matrix (`SCENARIOS`), closed-form `theoretical_metrics`, 95% Student-t `confidence_intervals`, and `summarize_replications`
-- `bkitevsim/coordination/` — `AsyncTaskScheduler` (request-ID `Future` / `TaskGroup` / `as_completed` coordination)
-- `scenarios/` — Simulation scenarios and CLIs (`queueing_experiment.py`, `singleserver/`, `multiserver_sim.py`, `async_task_demo.py`, `coroutine_network_sim.py`)
+- `bkitevsim/metrics/` — `MetricsCollector`, 26-scenario matrix (`SCENARIOS`), closed-form `theoretical_metrics`, exact 95% Student-t `confidence_intervals`, and `summarize_replications`
+- `bkitevsim/coordination/` — `AsyncTaskScheduler` (request-ID `Future` / `TaskGroup` / `as_completed` coordination) and `QueueServiceLP` (coroutine service adapter for all six queue models)
+- `scenarios/` — Primary Phase 2 runners (`queueing_experiment.py`, `phase2_report_artifacts.py`, `tandem_queue_network.py`, `queue_async_demo.py`, `async_task_demo.py`) plus module-level CLI demos (`singleserver/`, `multiserver_sim.py`, `coroutine_network_sim.py`)
 - `apps/` — Framework sample applications
 - `tests/` — Unit and simulation invariant tests
 
