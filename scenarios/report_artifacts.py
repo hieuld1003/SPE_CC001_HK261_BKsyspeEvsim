@@ -1,13 +1,13 @@
-"""Generate Phase 2 experimental datasets, Matplotlib figures (R1-R8, Welch), and JSON summaries.
+"""Generate experimental datasets, Matplotlib figures (R1-R8, Welch), and JSON summaries.
 
 Reads or generates run-level replication CSVs from ``scenarios.queueing_experiment``,
 runs Welch initial-bias checks (S03, S16, S18 at Tw=1000 vs Tw=2000) and the two-stage
 tandem M/M/1 -> M/M/1 network experiment, and saves publication-grade 300 DPI figures
-plus a single machine-verified JSON bundle for the Phase 2 report.
+plus a single machine-verified JSON bundle for the Final Report.
 
 Usage:
-    python -B -m scenarios.phase2_report_artifacts
-    python -B -m scenarios.phase2_report_artifacts --runs-csv results/phase2_runs.csv --fig-dir Spe-Ass-Spec-CC001/graphics
+    python -B -m scenarios.report_artifacts
+    python -B -m scenarios.report_artifacts --runs-csv results/experiment_runs.csv --fig-dir Spe-Ass-Spec-CC001/graphics
 """
 from __future__ import annotations
 
@@ -389,13 +389,15 @@ def generate_figures(
     saved.append(p)
 
     # ---- R7: Wq vs Pblock (loss-delay trade-off for finite-capacity queues) ----
-    fig, ax = plt.subplots(figsize=(7.0, 4.5))
+    fig, ax = plt.subplots(figsize=(7.0, 4.6))
     finite_ids = ["S04", "S05", "S06", "S07", "S19", "S20", "S21", "S22", "S23", "S24", "S25", "S26"]
     label_offsets = {
-        "S04": (6, 6), "S05": (-52, 8), "S06": (7, 4), "S07": (7, -6),
-        "S19": (7, -8), "S20": (-30, -16), "S21": (8, -4), "S22": (7, 4),
-        "S23": (7, 6), "S24": (-34, 10), "S25": (8, -13), "S26": (7, 4),
+        "S06": (4, 18), "S04": (16, 14), "S21": (10, 0), "S25": (10, -10),
+        "S23": (10, -16), "S19": (12, 8),
+        "S05": (-52, 8), "S07": (8, -6),
+        "S20": (-30, -16), "S22": (8, 4), "S24": (-34, 10), "S26": (8, 4),
     }
+    leader_ids = {"S04", "S06", "S23", "S25", "S19", "S20", "S24"}
     for model in ("M/M/1/K", "M/M/c/K"):
         st = MODEL_STYLES[model]
         m_sids = [s for s in finite_ids if by_id[s]["model"] == model]
@@ -405,9 +407,17 @@ def generate_figures(
         for s, x, y in zip(m_sids, xs, ys):
             k_val = by_id[s]["capacity"]
             dx, dy = label_offsets.get(s, (6, 4))
-            ax.annotate(f"{s} (K={k_val})", (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=7.6)
+            arrow = {"arrowstyle": "-", "color": "#777777", "lw": 0.6} if s in leader_ids else None
+            ax.annotate(
+                f"{s} (K={k_val})",
+                (x, y),
+                xytext=(dx, dy),
+                textcoords="offset points",
+                fontsize=7.6,
+                arrowprops=arrow,
+            )
     ax.set_xlim(-0.015, 0.318)
-    ax.set_ylim(-1.1, 15.6)
+    ax.set_ylim(-1.7, 15.6)
     ax.set_xlabel(r"Blocking probability $P_{\mathrm{block}}$")
     ax.set_ylabel(r"Mean waiting time $W_q$ (time units)")
     ax.set_title(r"R7: Loss-Delay Trade-Off ($W_q$ vs. $P_{\mathrm{block}}$) Across Finite-Capacity Scenarios")
@@ -479,9 +489,9 @@ def generate_figures(
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs-csv", type=Path, default=Path("results/phase2_runs.csv"))
+    parser.add_argument("--runs-csv", type=Path, default=Path("results/experiment_runs.csv"))
     parser.add_argument("--fig-dir", type=Path, default=Path("Spe-Ass-Spec-CC001/graphics"))
-    parser.add_argument("--bundle-out", type=Path, default=Path("results/phase2_bundle.json"))
+    parser.add_argument("--bundle-out", type=Path, default=Path("results/report_bundle.json"))
     parser.add_argument("--replications", type=int, default=10)
     parser.add_argument("--adaptive-target", type=float, default=0.10)
     parser.add_argument("--max-replications", type=int, default=30)

@@ -1,4 +1,4 @@
-"""Phase 2 verification tests covering Table 12.1 gaps and the tandem network."""
+"""Verification tests covering Table 12.1 checks and the tandem queueing network."""
 from __future__ import annotations
 
 import random

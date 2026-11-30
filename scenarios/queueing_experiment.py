@@ -3,13 +3,13 @@
 Wires the canonical model classes (MM1Queue, MM1KQueue, MMInfQueue, MMcQueue,
 MMcKQueue, MMnnQueue), reusable arrival/service components (PoissonArrivalLP,
 ExponentialServiceSampler), SequentialEventDispatcher, and MetricsCollector
-into a single reproducible Phase 2 experiment entry point.
+into a single reproducible experiment entry point.
 
 Usage:
     python -m scenarios.queueing_experiment --scenario S02 --replications 2 \\
         --warmup 100 --observation 1000 --seed 261000 --output results/pilot.csv
     python -m scenarios.queueing_experiment --replications 10 --warmup 1000 \\
-        --observation 10000 --seed 261000 --output results/phase2_runs.csv
+        --observation 10000 --seed 261000 --output results/experiment_runs.csv
 """
 from __future__ import annotations
 
@@ -438,7 +438,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--warmup", type=float, default=1_000.0)
     parser.add_argument("--observation", type=float, default=10_000.0)
     parser.add_argument("--seed", type=int, default=261_000)
-    parser.add_argument("--output", type=Path, default=Path("results/phase2_runs.csv"))
+    parser.add_argument("--output", type=Path, default=Path("results/experiment_runs.csv"))
     parser.add_argument("--quiet", action="store_true", help="suppress per-replication progress")
     args = parser.parse_args(argv)
 
